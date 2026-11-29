@@ -27,6 +27,10 @@ class UniversalSticker(Attack):
             region: (top, left, bottom, right) area in which stickers may be placed - the "merged mask"
                     (default: central part of the image, which lies on the sign for GTSRB crops)
             stride: step in pixels of the location search (default 2)
+            require_improvement: (default True) with several stickers, keep the next sticker only if it raises the
+                    score; otherwise it is skipped (a forced extra sticker can only hurt, see below)
+            allow_overlap: (default False) if False, a later sticker may not overlap an earlier one, because stickers
+                    are drawn in order and a later one would overwrite (erase) an earlier one
         :param mean, std: the normalization used by the data transform, so that pixel values 0 (black) and
                           1 (white) are converted to the network's input space. MNIST: leave the defaults.
         """
@@ -36,6 +40,8 @@ class UniversalSticker(Attack):
         self.sizes = hp.get("sizes", [(6, 6), (8, 8), (10, 10), (12, 12)])
         self.region = hp.get("region", (6, 6, 26, 26))
         self.stride = hp.get("stride", 2)
+        self.require_improvement = hp.get("require_improvement", True)
+        self.allow_overlap = hp.get("allow_overlap", False)
         self.mean = torch.tensor(mean, dtype=torch.float32).view(-1, 1, 1)
         self.std = torch.tensor(std, dtype=torch.float32).view(-1, 1, 1)
         self.placements = []  # list of (color, top, left, h, w) - filled by fit()
@@ -56,6 +62,13 @@ class UniversalSticker(Attack):
         assert len(self.placements) > 0, "call fit() first to search for the sticker location"
         return self.apply(X.detach(), self.placements)
 
+    @staticmethod
+    def _overlaps(a, b):
+        """ do two placements (color, top, left, h, w) share at least one pixel? """
+        _, t1, l1, h1, w1 = a
+        _, t2, l2, h2, w2 = b
+        return t1 < t2 + h2 and t2 < t1 + h1 and l1 < l2 + w2 and l2 < l1 + w1
+
     # ---------- search ----------
     @torch.no_grad()
     def _score(self, xs, ys, placements):
@@ -72,7 +85,8 @@ class UniversalSticker(Attack):
         """
         Exhaustive search of size and location. Only images the net classifies correctly are used, so a
         'successful attack' always means the sticker changed a correct prediction.
-        With 2 stickers the search is greedy (best first sticker, then best second given the first) - the
+        With 2 stickers the search is greedy (best first sticker, then best second given the first; the second is
+        skipped if it does not improve the score and may not overlap the first, unless allow_overlap=True) - the
         paper searches both jointly, which costs (locations)^2 forward passes.
         """
         self.net = self.net.to(device)
@@ -98,9 +112,20 @@ class UniversalSticker(Attack):
                 for top in range(top0, bottom - h + 1, self.stride):
                     for left in range(left0, right - w + 1, self.stride):
                         cand = (color, top, left, h, w)
+                        if not self.allow_overlap and any(self._overlaps(cand, p) for p in self.placements):
+                            continue  # a later sticker would overwrite part of an earlier one
                         score = self._score(xs, ys, self.placements + [cand])
                         if score > best_score:
                             best, best_score = cand, score
+            if best is None:
+                print("sticker for '{}' skipped: no location without overlap".format(color))
+                continue
+            if self.require_improvement and self.placements:
+                current = self._score(xs, ys, self.placements)
+                if best_score <= current:
+                    print("sticker for '{}' skipped: best candidate {} does not improve the score ({:.3f} <= {:.3f})"
+                          .format(color, best, best_score[0], current[0]))
+                    continue
             self.placements.append(best)
             print("sticker {}: {} -> fooling rate {:.3f} on {} search images".format(
                 len(self.placements), best, best_score[0], len(xs)))

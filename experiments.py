@@ -23,8 +23,8 @@ conda activate hw4_env
 cd SignsTrafficTest
 python experiments.py --dataset-name MNIST
 """
-run_experiment_1 = False
-run_experiment_2 = False
+run_experiment_1 = True
+run_experiment_2 = True
 run_experiment_3 = False
 run_experiment_sticker = True
 
