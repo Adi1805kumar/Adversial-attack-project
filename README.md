@@ -2,7 +2,6 @@
 
 Research project by **Aditya Kumar** (supervisor: **Dinesh Pandey**), Galgotias University.
 
-T
 
 ## Main finding (our run, GTSRB, test set of 12,700 images)
 
